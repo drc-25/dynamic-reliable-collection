@@ -114,8 +114,15 @@
         <label for="description">Description</label>
         <textarea id="description" rows="3"></textarea>
 
-        <label for="photo">Product photograph</label>
-        <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+        <label for="photo">Product photographs (maximum 3)</label>
+
+<input
+  id="photo"
+  type="file"
+  accept="image/jpeg,image/png,image/webp"
+  multiple
+  required
+>
 
         <button type="submit" id="add-button">Add product</button>
       </form>
