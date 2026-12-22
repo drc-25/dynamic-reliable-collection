@@ -1,4 +1,3 @@
-
 import { supabase } from './supabase.js';
 
 const $ = (id) => document.getElementById(id);
@@ -47,8 +46,8 @@ async function loadProducts() {
 
     const img = document.createElement('img');
     img.alt = product.name;
-    img.src = product.image_url || '';
-    
+    img.src = product.image_urls?.[0] || product.image_url || '';
+
     const info = document.createElement('div');
     info.className = 'product-info';
 
@@ -60,10 +59,14 @@ async function loadProducts() {
       `${product.category} | £${Number(product.price).toFixed(2)} | ` +
       `Sizes: ${(product.sizes || []).join(', ') || 'Not specified'}`;
 
+    const photoCount = document.createElement('p');
+    const images = product.image_urls?.length || 1;
+    photoCount.textContent = `${images} product photo(s)`;
+
     const status = document.createElement('p');
     status.textContent = product.in_stock ? 'In stock' : 'Sold out';
 
-    info.append(name, details, status);
+    info.append(name, details, photoCount, status);
 
     const stockButton = document.createElement('button');
     stockButton.type = 'button';
@@ -109,16 +112,23 @@ async function deleteProduct(product) {
     return;
   }
 
-  if (product.image_path) {
+  const paths = [
+    ...(product.image_paths || []),
+    ...(product.image_path ? [product.image_path] : [])
+  ];
+
+  const uniquePaths = [...new Set(paths)];
+
+  if (uniquePaths.length) {
     const { error: imageError } = await supabase
       .storage
       .from('product-images')
-      .remove([product.image_path]);
+      .remove(uniquePaths);
 
     if (imageError) {
       showMessage(
         listMessage,
-        'Product deleted, but its picture could not be deleted: ' +
+        'Product deleted, but some pictures could not be deleted: ' +
         imageError.message,
         true
       );
@@ -156,46 +166,59 @@ $('product-form').addEventListener('submit', async (event) => {
 
   const button = $('add-button');
   button.disabled = true;
-  showMessage(productMessage, 'Uploading product...');
+  showMessage(productMessage, 'Uploading product photographs...');
 
-  let uploadedPath = null;
+  const uploadedPaths = [];
 
   try {
-    const file = $('photo').files[0];
+    const files = Array.from($('photo').files);
 
-    if (!file) throw new Error('Please select a product photograph.');
+    if (files.length < 1 || files.length > 3) {
+      throw new Error('Please select between 1 and 3 photographs.');
+    }
 
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
 
-    if (!allowedTypes.includes(file.type)) {
-      throw new Error('Please use a JPG, PNG or WebP picture.');
+    for (const file of files) {
+      if (!allowedTypes.includes(file.type)) {
+        throw new Error('Please use JPG, PNG or WebP photographs.');
+      }
+
+      if (file.size > 5 * 1024 * 1024) {
+        throw new Error(`${file.name} is larger than 5 MB.`);
+      }
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-      throw new Error('Picture must be smaller than 5 MB.');
+    const imageUrls = [];
+
+    for (const file of files) {
+      const fileExtension = file.name.split('.').pop().toLowerCase();
+
+      const safeExtension = ['jpg', 'jpeg', 'png', 'webp']
+        .includes(fileExtension) ? fileExtension : 'jpg';
+
+      const uploadedPath =
+        `${crypto.randomUUID()}.${safeExtension}`;
+
+      const { error: uploadError } = await supabase
+        .storage
+        .from('product-images')
+        .upload(uploadedPath, file, {
+          cacheControl: '3600',
+          upsert: false
+        });
+
+      if (uploadError) throw uploadError;
+
+      uploadedPaths.push(uploadedPath);
+
+      const { data: imageData } = supabase
+        .storage
+        .from('product-images')
+        .getPublicUrl(uploadedPath);
+
+      imageUrls.push(imageData.publicUrl);
     }
-
-    const fileExtension = file.name.split('.').pop().toLowerCase();
-    const safeExtension = ['jpg', 'jpeg', 'png', 'webp'].includes(fileExtension)
-      ? fileExtension
-      : 'jpg';
-
-    uploadedPath = `${crypto.randomUUID()}.${safeExtension}`;
-
-    const { error: uploadError } = await supabase
-      .storage
-      .from('product-images')
-      .upload(uploadedPath, file, {
-        cacheControl: '3600',
-        upsert: false
-      });
-
-    if (uploadError) throw uploadError;
-
-    const { data: imageData } = supabase
-      .storage
-      .from('product-images')
-      .getPublicUrl(uploadedPath);
 
     const sizes = $('sizes').value
       .split(',')
@@ -208,8 +231,15 @@ $('product-form').addEventListener('submit', async (event) => {
       price: Number($('price').value),
       sizes,
       description: $('description').value.trim(),
-      image_url: imageData.publicUrl,
-      image_path: uploadedPath,
+
+      // Keep existing columns working
+      image_url: imageUrls[0],
+      image_path: uploadedPaths[0],
+
+      // New multiple-image columns
+      image_urls: imageUrls,
+      image_paths: uploadedPaths,
+
       in_stock: true
     };
 
@@ -220,17 +250,23 @@ $('product-form').addEventListener('submit', async (event) => {
     if (insertError) throw insertError;
 
     $('product-form').reset();
-    showMessage(productMessage, 'Product added successfully!');
+
+    showMessage(
+      productMessage,
+      `Product added successfully with ${files.length} photograph(s)!`
+    );
+
     await loadProducts();
 
   } catch (error) {
-    if (uploadedPath) {
+    if (uploadedPaths.length) {
       await supabase.storage
         .from('product-images')
-        .remove([uploadedPath]);
+        .remove(uploadedPaths);
     }
 
     showMessage(productMessage, error.message, true);
+
   } finally {
     button.disabled = false;
   }
